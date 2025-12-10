@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Galactic Defense (Space Invaders)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap');
+        
+        body {
+            /* Remove all default margins and hide scrollbars */
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background-color: #000;
+            font-family: 'Press Start 2P', cursive;
+        }
+
+        /* --- STYLING FOR THE ADDED NAVBAR --- */
+        .gamenavbar {
+            height: 40px; /* Fixed height for consistent layout */
+            background-color: #000000; 
+            padding: 5px;
+            padding-top: 15px;
+            text-align: right;
+            color: white;
+            box-sizing: border-box; /* Include padding/border in the 40px height */
+        }
+        .gamenavbar a {
+            color: #00ff00;
+            text-decoration: none;
+            margin: 0 10px;
+            font-size: 14px;
+            text-shadow: 1px 1px #000;
+        }
+        /* --- END NAVBAR STYLING --- */
+
+        #gameCanvas {
+            /* Canvas now fills the screen exactly, subtracting the navbar height */
+            display: block;
+            width: 100vw;
+            height: calc(100vh - 40px); 
+        }
+
+        #messageBox {
+            /* Fixed positioning to center it */
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            
+            /* Visual styling */
+            @apply flex flex-col justify-center items-center p-12 rounded-xl shadow-2xl transition-opacity duration-300;
+            /* Increased max-width and width to ensure text fits */
+            width: 90%;
+            max-width: 600px;
+            
+            background-color: rgba(0, 0, 0, 0.95);
+            border: 4px solid; 
+            text-align: center;
+            z-index: 100;
+            pointer-events: none; 
+            opacity: 0;
+        }
+
+        #messageBox.active {
+            opacity: 1;
+            pointer-events: auto; 
+        }
+
+        .action-button {
+            /* Base button styling - Text is black */
+            @apply mt-8 px-8 py-4 text-black font-bold uppercase rounded-md tracking-wider transition-all duration-200 text-sm md:text-base;
+            cursor: pointer;
+        }
+        
+        /* Stats overlay */
+        #uiLayer {
+            position: absolute;
+            /* Moved down to account for the navbar */
+            top: 60px; 
+            left: 20px;
+            color: #00ff00;
+            pointer-events: none;
+            font-size: 16px;
+            text-shadow: 2px 2px #000;
+            line-height: 1.5;
+        }
+
+        .hidden {
+            display: none;
+        }
+    </style>
+</head>
+<body>
+    <div class="gamenavbar">
+        <a id="top" href="index.html">Home</a> |
+        <a href="Resume.html">Resume</a> |
+        <a href="game.html">Game</a> |
+        <a href="scratch.html">Scratch</a>
+    </div>
+
+    <!-- Game Canvas -->
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- UI Overlay for Score/Round -->
+    <div id="uiLayer">
+        <div>SCORE: <span id="scoreVal">0000</span></div>
+        <div>HIGH:  <span id="highScoreVal">0000</span></div>
+        <div style="margin-top: 10px;">ROUND: <span id="roundVal">1</span></div>
+    </div>
+
+    <!-- Custom Message Box -->
+    <div id="messageBox" class="hidden">
+        <h2 id="messageTitle" class="text-2xl md:text-3xl mb-4 leading-normal"></h2>
+        <p id="messageSub" class="text-sm md:text-base text-gray-300 mb-6"></p>
+        <button id="actionButton" class="action-button">Action</button>
+    </div>
+
+    <script>
+        // --- Setup ---
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const messageBox = document.getElementById('messageBox');
+        const messageTitle = document.getElementById('messageTitle');
+        const messageSub = document.getElementById('messageSub');
+        const actionButton = document.getElementById('actionButton');
+        const scoreEl = document.getElementById('scoreVal');
+        const highScoreEl = document.getElementById('highScoreVal');
+        const roundEl = document.getElementById('roundVal');
+        
+        // Defined constant for the navbar height, which must be subtracted from viewport height
+        const NAV_BAR_HEIGHT = 40; 
+
+        // Dynamic Game Dimensions
+        let GAME_WIDTH = window.innerWidth;
+        let GAME_HEIGHT = window.innerHeight - NAV_BAR_HEIGHT; // Account for navbar height
+
+        // Configuration
+        const PLAYER_SPEED = 4; // DECREASED SPEED
+        const BULLET_SPEED = -10;
+        const BASE_ALIEN_SPEED = 0.6; // Base starting speed
+        const SPEED_INCREMENT_PER_ROUND = 0.4; // How much faster it gets per round
+        const ALIEN_DROP_SPEED = 20;
+        const MAX_PLAYER_BULLETS = 3;
+        
+        // Fleet Configuration
+        const ALIEN_ROWS = 3; 
+        const ALIEN_COLS = 8; 
+        const ALIEN_COLORS = ['#ff00ff', '#ffaa00', '#ffff00', '#00ffff']; 
+
+        // State
+        let gameRunning = true;
+        let score = 0;
+        let highScore = localStorage.getItem('invadersHighScore') || 0;
+        let round = 1;
+        let currentAlienSpeed = BASE_ALIEN_SPEED;
+
+        let player;
+        let bullets = [];
+        let aliens = [];
+        let alienDirection = 1; // 1 for right, -1 for left
+        let keys = {};
+        let isLevelComplete = false; // Distinguish between Win and Loss
+
+        // --- Resize Handling ---
+        function resize() {
+            canvas.width = window.innerWidth;
+            // Calculate height by subtracting the navbar height
+            GAME_WIDTH = canvas.width;
+            GAME_HEIGHT = window.innerHeight - NAV_BAR_HEIGHT;
+            canvas.height = GAME_HEIGHT;
+            
+            // Re-position player if game is running to keep them on screen
+            if (player) {
+                player.y = GAME_HEIGHT - player.height - 30;
+                if (player.x > GAME_WIDTH - player.width) player.x = GAME_WIDTH - player.width;
+            }
+        }
+        window.addEventListener('resize', resize);
+        resize(); // Initial call
+
+        // --- Entity Classes ---
+
+        class Player {
+            constructor() {
+                this.width = 50;
+                this.height = 30;
+                this.x = GAME_WIDTH / 2 - this.width / 2;
+                // Player Y position is relative to the bottom of the adjusted canvas
+                this.y = GAME_HEIGHT - this.height - 30; 
+                this.color = '#00ff00';
+            }
+
+            draw() {
+                const x = this.x;
+                const y = this.y;
+                const w = this.width;
+                const h = this.height;
+
+                // Main body
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.moveTo(x + w / 2, y);         
+                ctx.lineTo(x + w, y + h);         
+                ctx.lineTo(x, y + h);             
+                ctx.closePath();
+                ctx.fill();
+
+                // Cockpit
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.4)';
+                ctx.beginPath();
+                ctx.arc(x + w / 2, y + h / 2, 6, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Engine glow
+                ctx.fillStyle = '#ff9900'; 
+                ctx.fillRect(x + w * 0.1, y + h, w * 0.2, 6);
+                ctx.fillRect(x + w * 0.7, y + h, w * 0.2, 6);
+            }
+        }
+
+        class Bullet {
+            constructor(x, y) {
+                this.width = 4;
+                this.height = 12;
+                this.x = x;
+                this.y = y;
+                this.speed = BULLET_SPEED;
+                this.color = '#ff0000';
+            }
+
+            update() {
+                this.y += this.speed;
+            }
+
+            draw() {
+                ctx.fillStyle = this.color;
+                ctx.fillRect(this.x, this.y, this.width, this.height);
+            }
+        }
+
+        class Alien {
+            constructor(x, y, color) {
+                this.width = 40;
+                this.height = 25;
+                this.x = x;
+                this.y = y;
+                this.color = color;
+                this.lives = 1;
+            }
+
+            draw() {
+                if (this.lives > 0) {
+                    ctx.fillStyle = this.color;
+                    const x = this.x;
+                    const y = this.y;
+                    const w = this.width;
+                    const h = this.height;
+
+                    // UFO Body
+                    ctx.beginPath();
+                    ctx.ellipse(x + w / 2, y + h * 0.75, w / 2, h / 4, 0, 0, 2 * Math.PI);
+                    ctx.fill();
+
+                    // Dome
+                    ctx.fillStyle = 'rgba(255, 255, 255, 0.5)'; 
+                    ctx.beginPath();
+                    ctx.arc(x + w / 2, y + h * 0.5, w / 4, Math.PI, 0); 
+                    ctx.fill();
+                    
+                    ctx.fillStyle = this.color;
+                }
+            }
+        }
+
+        // --- Game Logic ---
+
+        function startGame(resetTotal = false) {
+            // If resetting totally (Game Over), reset score and round
+            if (resetTotal) {
+                score = 0;
+                round = 1;
+                currentAlienSpeed = BASE_ALIEN_SPEED;
+            } else {
+                // Next Round: Increase speed
+                currentAlienSpeed = BASE_ALIEN_SPEED + (round - 1) * SPEED_INCREMENT_PER_ROUND;
+            }
+
+            // Reset entities
+            player = new Player();
+            bullets = [];
+            aliens = [];
+            alienDirection = 1;
+            gameRunning = true;
+            isLevelComplete = false;
+
+            // Update UI
+            updateUI();
+            
+            // Hide Modal
+            messageBox.classList.remove('active');
+            messageBox.classList.add('hidden');
+
+            // Spawn Aliens centered
+            createAliens();
+            
+            // Start Loop
+            requestAnimationFrame(gameLoop);
+        }
+
+        function createAliens() {
+            // Calculate total width of fleet to center it
+            const alienWidth = 40;
+            const gapX = 30;
+            const totalRowWidth = (ALIEN_COLS * alienWidth) + ((ALIEN_COLS - 1) * gapX);
+            const startX = (GAME_WIDTH - totalRowWidth) / 2;
+            const startY = 80;
+            const gapY = 40; 
+
+            for (let i = 0; i < ALIEN_ROWS; i++) {
+                const alienColor = ALIEN_COLORS[i % ALIEN_COLORS.length];
+                for (let j = 0; j < ALIEN_COLS; j++) {
+                    aliens.push(new Alien(
+                        startX + j * (alienWidth + gapX), 
+                        startY + i * (25 + gapY),
+                        alienColor 
+                    ));
+                }
+            }
+        }
+
+        function updateUI() {
+            scoreEl.innerText = score.toString().padStart(4, '0');
+            highScoreEl.innerText = highScore.toString().padStart(4, '0');
+            roundEl.innerText = round;
+        }
+
+        function checkHighScore() {
+            if (score > highScore) {
+                highScore = score;
+                localStorage.setItem('invadersHighScore', highScore);
+                updateUI();
+            }
+        }
+
+        function triggerGameOver(win) {
+            gameRunning = false;
+            isLevelComplete = win;
+            
+            checkHighScore(); // Final check on game over
+
+            messageBox.classList.remove('hidden');
+            // Force reflow for transition
+            void messageBox.offsetWidth;
+            messageBox.classList.add('active');
+
+            // Reset button styling
+            actionButton.className = 'action-button';
+
+            if (win) {
+                // Round Win
+                messageBox.style.borderColor = '#00ff00';
+                messageBox.style.color = '#00ff00';
+                messageTitle.textContent = "SECTOR CLEARED!";
+                messageSub.textContent = `Excellent work, pilot. Prepare for Round ${round + 1}.`;
+                
+                actionButton.textContent = "Start Next Round";
+                actionButton.classList.add('bg-green-600', 'hover:bg-green-700', 'shadow-lg');
+                actionButton.style.boxShadow = '0 4px 0 #006400';
+            } else {
+                // Loss - Button styling changed for high contrast
+                messageBox.style.borderColor = '#ff0000';
+                messageBox.style.color = '#ff0000';
+                messageTitle.textContent = "MISSION FAILED";
+                messageSub.textContent = `Your ship was destroyed. Final Score: ${score}`;
+                
+                actionButton.textContent = "Restart Game";
+                actionButton.classList.add('bg-red-800', 'hover:bg-red-900', 'shadow-lg');
+                actionButton.style.boxShadow = '0 4px 0 #ff0000'; // Darker shadow for yellow button
+            }
+        }
+
+        function handleAction() {
+            if (isLevelComplete) {
+                // Win -> Next Round
+                round++;
+                startGame(false); // keep score
+            } else {
+                // Loss -> Reset Game
+                startGame(true); // reset score/round
+            }
+        }
+
+        function update() {
+            if (!gameRunning) return;
+
+            // Player Move
+            if (keys['ArrowLeft'] && player.x > 0) {
+                player.x -= PLAYER_SPEED;
+            }
+            if (keys['ArrowRight'] && player.x < GAME_WIDTH - player.width) {
+                player.x += PLAYER_SPEED;
+            }
+
+            // Bullets
+            bullets.forEach(bullet => bullet.update());
+            bullets = bullets.filter(bullet => bullet.y > -50); 
+
+            // Aliens
+            let hitWall = false;
+            aliens.forEach(alien => {
+                alien.x += currentAlienSpeed * alienDirection;
+                if (alien.x + alien.width >= GAME_WIDTH || alien.x <= 0) {
+                    hitWall = true;
+                }
+            });
+
+            if (hitWall) {
+                alienDirection *= -1; 
+                // Speed up slightly within the round itself (classic mechanic)
+                currentAlienSpeed += 0.05; 
+                
+                aliens.forEach(alien => {
+                    alien.y += ALIEN_DROP_SPEED; 
+                    if (alien.y + alien.height >= player.y) {
+                        triggerGameOver(false);
+                    }
+                });
+            }
+
+            // Collisions
+            for (let i = bullets.length - 1; i >= 0; i--) {
+                const bullet = bullets[i];
+                let bulletHit = false;
+
+                for (let j = aliens.length - 1; j >= 0; j--) {
+                    const alien = aliens[j];
+                    if (alien.lives > 0 && 
+                        bullet.x < alien.x + alien.width &&
+                        bullet.x + bullet.width > alien.x &&
+                        bullet.y < alien.y + alien.height &&
+                        bullet.y + bullet.height > alien.y) {
+                        
+                        alien.lives = 0; 
+                        bullets.splice(i, 1); 
+                        score += 10;
+                        checkHighScore(); // Check high score on every kill
+                        updateUI();
+                        bulletHit = true;
+                        break; 
+                    }
+                }
+                if (bulletHit) continue;
+            }
+
+            aliens = aliens.filter(alien => alien.lives > 0);
+
+            if (aliens.length === 0 && gameRunning) {
+                triggerGameOver(true);
+            }
+        }
+
+        function draw() {
+            // Clear entire screen
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            if (gameRunning) {
+                player.draw();
+                bullets.forEach(bullet => bullet.draw());
+                aliens.forEach(alien => alien.draw());
+            }
+        }
+
+        function gameLoop() {
+            if (gameRunning) {
+                update();
+                draw();
+            }
+            requestAnimationFrame(gameLoop);
+        }
+
+        // --- Inputs ---
+
+        document.addEventListener('keydown', (e) => {
+            if (gameRunning) {
+                keys[e.code] = true;
+                if (e.code === 'Space') {
+                    e.preventDefault(); 
+                    if (bullets.filter(b => b.speed === BULLET_SPEED).length < MAX_PLAYER_BULLETS) { 
+                        const bulletX = player.x + player.width / 2 - 2;
+                        const bulletY = player.y;
+                        bullets.push(new Bullet(bulletX, bulletY));
+                    }
+                }
+            } 
+            // Navigation with Enter/Space is deliberately removed here
+        });
+
+        document.addEventListener('keyup', (e) => {
+            keys[e.code] = false;
+        });
+        
+        actionButton.addEventListener('click', handleAction);
+
+        // Init
+        window.onload = function() {
+            resize();
+            startGame(true); // Initial start resets everything
+        };
+
+    </script>
+</body>
+</html>
